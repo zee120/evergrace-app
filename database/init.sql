@@ -1,4 +1,4 @@
--- Schema snapshot, mirrored from prisma/migrations/20260802165017_init/migration.sql.
+-- Schema snapshot, including the initial migration and the Plan catalog migration.
 -- Postgres runs every *.sql file in /docker-entrypoint-initdb.d, in filename
 -- order, but only against a brand-new (empty) data directory — never against
 -- an existing volume. When you add a new Prisma migration, copy its
@@ -6,6 +6,18 @@
 -- 02_<name>.sql) and mount it in docker-compose.yml alongside this one.
 -- Applying that new file to an already-running db still requires psql or
 -- `prisma migrate deploy` by hand — it won't happen automatically.
+
+-- CreateTable
+CREATE TABLE "Plan" (
+    "key" TEXT NOT NULL,
+    "price" TEXT NOT NULL,
+    "perks" TEXT NOT NULL DEFAULT '[]',
+    "unlocks" TEXT NOT NULL,
+    "order" INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT "Plan_pkey" PRIMARY KEY ("key")
+);
+
+CREATE INDEX "Plan_order_idx" ON "Plan"("order");
 
 -- CreateTable
 CREATE TABLE "User" (

@@ -102,4 +102,5 @@ services:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512M
+          # Next.js development compilation exceeds 512 MB as routes load.
+          memory: 2G
