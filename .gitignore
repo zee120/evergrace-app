@@ -22,3 +22,6 @@ prisma/*.db-journal
 .DS_Store
 Thumbs.db
 .claude/*
+
+# Office lock files (presentation editing)
+~$*
