@@ -138,32 +138,8 @@ DC-01 to DC-15 are recorded in [design-changes.md](design-changes.md). The behav
 - **Fixes made in Phase 5:** new lock indicators moved to an accessible colour token (DC-19); empty-prerequisite wording (DC-20).
 - **Test-harness hardening:** callback-origin assertion; waiting for streamed content.
 
-## 10. Presentation Screenshots
-
-Real screenshots of the **production build** with fictional accounts, in `final-project/presentation-materials/presentation-assets/`. All nine were re-checked in Phase 6: each exists, matches its scenario, shows the final interface, and contains no development badge, token or personal data. Regenerate them with:
-
-```
-CAPTURE_SCREENSHOTS=1 DATABASE_URL=<evergrace_test URL> E2E_BASE_URL=http://localhost:3210 \
-  npx playwright test e2e/presentation-screenshots.spec.ts
-```
-
-| File | Scenario shown | Criteria illustrated | Suggested use |
-|---|---|---|---|
-| `01-dashboard-skill-progress-before.png` | Demo member: Foundations 7/9 (77%), Levels 1–2 Locked with reasons | AC-07, AC-02 | **Top pick:** open the feature explanation |
-| `02-library-cards-lock-reasons.png` | Six cards: prerequisite lock alone, and with "Upgrade to watch" | BR-05, AC-02 | Appendix or Q&A: the two independent rules |
-| `03-locked-video-prerequisite.png` | Locked Level 1 video, reason, disabled roadmap | AC-02, AC-09 | **Top pick:** the misuse case slide |
-| `04-unlock-feedback.png` | Roadmap 9/9 with the unlock message | AC-03 | Fallback for the live unlock |
-| `05-dashboard-skill-progress-after.png` | Foundations Completed, Level 1 Available | AC-03 | **Top pick:** before/after beside 01 |
-| `06-next-level-playback.png` | Level 1 video unlocked, simulated player clock | AC-06 | Fallback only (placeholder media) |
-| `07-membership-lock-after-prerequisites.png` | Basic member, prerequisites met, still locked | AC-04 (shown on a Members video) | **Top pick:** membership independence |
-| `08-accessibility-large-text.png` | Skill progress at Large text | Accessibility | Alternative accessibility slide |
-| `09-accessibility-high-contrast.png` | Locked video in High contrast | Accessibility | **Top pick:** accessibility |
-
-**Strongest set:** 01, 03, 05, 07, 09. For three slides only, use 01, 03 and 07.
-
-## 11. Phase 6 Review
+## 10. Phase 6 Review
 
 - **Demo rehearsal:** passed; findings are in `test-results.md` §10.
-- **New documents:** [demo-guide.md](../presentation-materials/demo-guide.md) and [TEAM_README.md](../TEAM_README.md).
 - **Use-case gaps** found against Mini-Project 1: `design-changes.md` DC-21.
 - **No application or test source file changed.**

@@ -27,7 +27,7 @@ This document records actual command output only. Anything not run is marked **N
 | `npm run dev` (host) | Started; `/api/health` 200 and `/library` 200 against `evergrace_test` |
 | Full Playwright suite (`npx playwright test`, all 4 spec files) on the production build | **55 passed, 0 failed, 3 skipped** on 2 consecutive runs (first run 51.7 s) |
 | Docker Compose (`docker compose run` of the `app` service against `evergrace_test`) | `e2e/progression.spec.ts`: **26/26 passed** on 2 consecutive runs (see §5) |
-| Screenshot capture (`CAPTURE_SCREENSHOTS=1`) on the production build | 3 passed; 9 screenshots; demo accounts restored |
+| Screenshot capture (`CAPTURE_SCREENSHOTS=1`) on the production build | 3 passed; demo accounts restored |
 
 **Results by spec file (final run):**
 
@@ -119,7 +119,6 @@ Verification types:
 | Disabled roadmap buttons | Automated: the `disabled` state is asserted. Keyboard skipping follows from standard HTML behaviour and was not separately exercised. | Pass |
 | Progress bars expose `role="progressbar"`, value and value text | Automated | Pass |
 | Status written as text, not colour alone; unlock and relock in `role="status"`; server errors in `role="alert"` | Automated | Pass |
-| Visual review of all 9 screenshots | Manual | Readable, no clipping, no dev badge |
 | Real screen reader (VoiceOver or NVDA) | **Not performed** | — |
 
 **Pre-existing finding, not changed:**
@@ -164,7 +163,7 @@ Verification types:
 
 ## 10. Phase 6 — Demo Rehearsal (scripted, not part of the regression suite)
 
-**Setup:** the Phase 5 production build (no source file newer than the build), `next start -p 3210`, `evergrace_test`. A throwaway Playwright script outside the repository followed [demo-guide.md](../presentation-materials/demo-guide.md).
+**Setup:** the Phase 5 production build (no source file newer than the build), `next start -p 3210`, `evergrace_test`. A throwaway Playwright script outside the repository walked through the feature end to end.
 
 | Step | Result |
 |---|---|
@@ -195,17 +194,3 @@ A review of the test code showed that earlier wording overstated some interface 
 - Keyboard skipping of disabled buttons was not separately exercised.
 
 Phase 6 changed no application or test source file, so the Phase 5 regression results stand and were not re-run.
-
-## 12. Submission Reorganization
-
-`final-report/` was renamed to `final-project/`, supporting and presentation files were moved into subfolders, and references were updated. The only code-file edits were two path strings in the browser specs (the screenshot output folder and one comment).
-
-| Check after the move | Result |
-|---|---|
-| `npm run typecheck` | Clean |
-| `npm test` | 110/110 |
-| `npx playwright test --list` | 58 tests in 4 files |
-| Screenshot generator against `evergrace_test`, production build | 3/3 passed; all 9 images written to `final-project/presentation-materials/presentation-assets/`. The previously reviewed images were then restored (checksums match), and the demo accounts verified at 7/9 and 9/9. |
-| Local Markdown links in `final-project/` and the mini-project folders | 31 checked, 0 broken |
-
-The full browser regression was not re-run; the Phase 5 results stand.
