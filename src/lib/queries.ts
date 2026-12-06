@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma } from "./db";
 import type { Viewer } from "./auth";
+import { AccessRuleFactory, type AccessRuleType } from "./access-rules";
 import {
   ACCESS_LABEL,
   canView,
@@ -9,6 +10,7 @@ import {
   deriveMemberStatus,
   formatDuration,
   INTENSITY_LABEL,
+  requiredPlanFor,
   STANCE_LABEL,
   type AccessLevel,
   type Intensity,
@@ -18,8 +20,168 @@ import {
   type Track,
   type VideoStatus,
 } from "./domain";
+import {
+  createProgressionMember,
+  ProgressionService,
+  type CurriculumLevel,
+  type LevelProgressView,
+  type ProgressionMember,
+  type VideoAccessDecision,
+} from "./progression";
 import { serializeTranscript } from "./transcript";
 import type { RosterFilter } from "./validation";
+
+// ---------------------------------------------------------------------------
+// Skill level progression (COMP 370 Final Project)
+//
+// Every member-facing access decision in this file goes through
+// `ProgressionContext.decide()`, which is ProgressionService with both
+// mandatory rules from AccessRuleFactory. The rules are always constructed
+// here, from server-side data. Rule types and configuration are never read
+// from a request.
+// ---------------------------------------------------------------------------
+
+/** A level plus its published videos, in teaching order (for navigation hints). */
+export type CurriculumEntry = CurriculumLevel & {
+  videos: { slug: string; access: AccessLevel; lessonIds: string[] }[];
+};
+
+/**
+ * Ordered levels with their required lessons: every lesson of every
+ * PUBLISHED video assigned to the level. Draft and processing videos never
+ * count, so unpublished content cannot block progression. A single nested
+ * read; Prisma batches each relation, so the query count does not grow with
+ * the number of videos.
+ */
+export async function getCurriculum(): Promise<CurriculumEntry[]> {
+  const levels = await prisma.level.findMany({
+    orderBy: { order: "asc" },
+    select: {
+      id: true,
+      order: true,
+      name: true,
+      videos: {
+        where: { status: "PUBLISHED" },
+        orderBy: { createdAt: "asc" },
+        select: {
+          slug: true,
+          access: true,
+          chapters: {
+            orderBy: { order: "asc" },
+            select: { lessons: { orderBy: { order: "asc" }, select: { id: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  return levels.map((level) => {
+    const videos = level.videos.map((video) => ({
+      slug: video.slug,
+      access: video.access as AccessLevel,
+      lessonIds: video.chapters.flatMap((chapter) => chapter.lessons.map((lesson) => lesson.id)),
+    }));
+    return {
+      id: level.id,
+      order: level.order,
+      name: level.name,
+      requiredLessonIds: videos.flatMap((video) => video.lessonIds),
+      videos,
+    };
+  });
+}
+
+/** The member's own completion records only (BR-08). */
+export async function getCompletedLessonIds(userId: string): Promise<string[]> {
+  const rows = await prisma.lessonCompletion.findMany({
+    where: { userId },
+    select: { lessonId: true },
+  });
+  return rows.map((row) => row.lessonId);
+}
+
+/** An earlier level that still blocks a later one, with where to continue. */
+export type MissingPrerequisite = LevelProgressView["missingPrerequisites"][number] & {
+  continueSlug: string | null;
+};
+
+/** A level as the dashboard shows it. Status comes from ProgressionService. */
+export type LevelProgressItem = LevelProgressView & {
+  /** First video with unfinished lessons (else the first video) — "Continue". */
+  continueSlug: string | null;
+  /**
+   * Lowest plan that would open every video in this level, when the member's
+   * plan does not. Shown separately from status: prerequisites and membership
+   * are independent rules.
+   */
+  planNeeded: Plan | null;
+};
+
+export type ProgressionContext = {
+  service: ProgressionService;
+  /** Null for a signed-out visitor. */
+  member: ProgressionMember | null;
+  decide(video: { access: string; levelId: string | null }): VideoAccessDecision;
+  /** Every level with status, in order — computed once per context. */
+  levels: LevelProgressItem[];
+  missingFor(levelId: string | null): MissingPrerequisite[];
+};
+
+function buildProgressionContext(
+  curriculum: CurriculumEntry[],
+  viewer: Viewer | null,
+  completedLessonIds: Iterable<string>,
+): ProgressionContext {
+  const service = new ProgressionService(curriculum, AccessRuleFactory.createDefaultRules(curriculum));
+  const member = viewer ? createProgressionMember(viewer, completedLessonIds) : null;
+  const done = member?.completedLessonIds ?? new Set<string>();
+  const entryById = new Map(curriculum.map((entry) => [entry.id, entry]));
+
+  const continueSlug = (levelId: string): string | null => {
+    const videos = entryById.get(levelId)?.videos ?? [];
+    const next = videos.find((video) => video.lessonIds.some((id) => !done.has(id)));
+    return (next ?? videos[0])?.slug ?? null;
+  };
+
+  const planNeeded = (levelId: string): Plan | null => {
+    // Display hint only; the authoritative check is MembershipAccessRule.
+    const blocked = (entryById.get(levelId)?.videos ?? []).filter((video) => !canView(video, member));
+    if (blocked.length === 0) return null;
+    return blocked.some((video) => video.access === "PREMIUM") ? "PREMIUM" : requiredPlanFor(blocked[0].access);
+  };
+
+  const levels: LevelProgressItem[] = service.getLevelProgressList(member).map((level) => ({
+    ...level,
+    continueSlug: continueSlug(level.levelId),
+    planNeeded: planNeeded(level.levelId),
+  }));
+  const levelById = new Map(levels.map((level) => [level.levelId, level]));
+
+  return {
+    service,
+    member,
+    decide: (video) =>
+      service.evaluateVideoAccess(member, {
+        access: video.access as AccessLevel,
+        levelId: video.levelId,
+      }),
+    levels,
+    missingFor: (levelId) =>
+      (levelId ? (levelById.get(levelId)?.missingPrerequisites ?? []) : []).map((missing) => ({
+        ...missing,
+        continueSlug: continueSlug(missing.levelId),
+      })),
+  };
+}
+
+/** Curriculum + the viewer's completions → a ready ProgressionService. Two reads. */
+export async function getProgressionContext(viewer: Viewer | null): Promise<ProgressionContext> {
+  const [curriculum, completed] = await Promise.all([
+    getCurriculum(),
+    viewer ? getCompletedLessonIds(viewer.id) : Promise.resolve([]),
+  ]);
+  return buildProgressionContext(curriculum, viewer, completed);
+}
 
 // ---------------------------------------------------------------------------
 // Billing
@@ -52,6 +214,7 @@ export type VideoCard = {
   summary: string;
   categoryName: string;
   masterName: string | null;
+  levelId: string | null;
   levelName: string | null;
   intensity: Intensity;
   stance: Stance;
@@ -63,7 +226,12 @@ export type VideoCard = {
   metaLine: string;
   durationLabel: string;
   accessLabel: string;
+  /** True when ProgressionService denies access (membership and/or prerequisites). */
   locked: boolean;
+  /** Which mandatory rules failed; empty when unlocked. */
+  lockReasons: AccessRuleType[];
+  /** Names of earlier levels still to finish; empty unless locked by prerequisites. */
+  missingLevelNames: string[];
   percent: number;
 };
 
@@ -91,15 +259,18 @@ type VideoRow = {
   access: string;
   status: string;
   thumbnailUrl: string | null;
+  levelId: string | null;
   category: { name: string };
   master: { name: string } | null;
   level: { name: string } | null;
 };
 
-function toCard(video: VideoRow, viewer: Viewer | null, percent = 0): VideoCard {
+/** `progression` is required, so a card can never fall back to a membership-only lock. */
+function toCard(video: VideoRow, progression: ProgressionContext, percent = 0): VideoCard {
   const access = video.access as AccessLevel;
   const intensity = video.intensity as Intensity;
   const stance = video.stance as Stance;
+  const decision = progression.decide(video);
 
   return {
     id: video.id,
@@ -108,6 +279,7 @@ function toCard(video: VideoRow, viewer: Viewer | null, percent = 0): VideoCard 
     summary: video.summary,
     categoryName: video.category.name,
     masterName: video.master?.name ?? null,
+    levelId: video.levelId,
     levelName: video.level?.name ?? null,
     intensity,
     stance,
@@ -123,7 +295,11 @@ function toCard(video: VideoRow, viewer: Viewer | null, percent = 0): VideoCard 
     ].join(" · "),
     durationLabel: formatDuration(video.duration),
     accessLabel: ACCESS_LABEL[access],
-    locked: !canView({ access }, viewer),
+    locked: !decision.allowed,
+    lockReasons: decision.failedRules,
+    missingLevelNames: decision.failedRules.includes("PREREQUISITE")
+      ? progression.missingFor(video.levelId).map((level) => level.levelName)
+      : [],
     percent,
   };
 }
@@ -147,12 +323,13 @@ export async function getCatalog(
     orderBy: [{ createdAt: "asc" }],
   });
 
-  const [progress, saved] = await Promise.all([
+  const [progress, saved, progression] = await Promise.all([
     viewer ? progressMap(viewer.id) : new Map<string, number>(),
     viewer ? savedMap(viewer.id) : new Map<string, Record<string, boolean>>(),
+    getProgressionContext(viewer),
   ]);
   return videos.map((v) => ({
-    ...toCard(v, viewer, progress.get(v.id) ?? 0),
+    ...toCard(v, progression, progress.get(v.id) ?? 0),
     saved: saved.get(v.id) ?? {},
   }));
 }
@@ -199,6 +376,8 @@ export type VideoDetail = VideoCard & {
   lessonsTotal: number;
   lessonsDone: number;
   saved: Record<string, boolean>;
+  /** Earlier levels the viewer must finish first; empty unless locked by prerequisites. */
+  missingPrerequisites: MissingPrerequisite[];
 };
 
 export async function getVideoDetail(
@@ -216,20 +395,21 @@ export async function getVideoDetail(
   if (!video) return null;
   if (video.status !== "PUBLISHED" && viewer?.role !== "ADMIN") return null;
 
-  const [progress, completions, saved] = await Promise.all([
+  const [progress, progression, saved] = await Promise.all([
     viewer
       ? prisma.progress.findUnique({ where: { userId_videoId: { userId: viewer.id, videoId: video.id } } })
       : null,
-    viewer
-      ? prisma.lessonCompletion.findMany({
-          where: { userId: viewer.id, lesson: { chapter: { videoId: video.id } } },
-        })
-      : [],
+    // Reads the viewer's own completions (all levels), which also feed the
+    // per-lesson ticks below. This replaces the old per-video completion query.
+    getProgressionContext(viewer),
     viewer ? prisma.savedVideo.findMany({ where: { userId: viewer.id, videoId: video.id } }) : [],
   ]);
 
-  const doneIds = new Set(completions.map((c) => c.lessonId));
-  const card = toCard(video, viewer, progress?.percent ?? 0);
+  const doneIds = progression.member?.completedLessonIds ?? new Set<string>();
+  const card = toCard(video, progression, progress?.percent ?? 0);
+  // Misuse-case countermeasure (Mini-Project 1, Step 5): `locked` is the
+  // server-side ProgressionService decision for the authenticated viewer:
+  // membership AND prerequisites, from their own completion records.
   const locked = card.locked;
 
   let lessonsTotal = 0;
@@ -257,8 +437,9 @@ export async function getVideoDetail(
 
   return {
     ...card,
-    // A locked video never receives a playable source — the lock is enforced on
-    // the server, not by hiding a play button (spec §6.7).
+    // A locked video never receives a playable source. The lock is enforced on
+    // the server, not by hiding a play button (spec §6.7). With progression,
+    // "locked" also covers unmet prerequisites (BR-06, AC-09).
     sourceUrl: locked ? null : video.sourceUrl,
     muxPlaybackId: locked ? null : video.muxPlaybackId,
     secondsWatched: progress?.secondsWatched ?? 0,
@@ -272,6 +453,9 @@ export async function getVideoDetail(
     lessonsTotal,
     lessonsDone,
     saved: Object.fromEntries(saved.map((s) => [s.kind, true])),
+    missingPrerequisites: card.lockReasons.includes("PREREQUISITE")
+      ? progression.missingFor(video.levelId)
+      : [],
   };
 }
 
@@ -293,13 +477,15 @@ export type DashboardData = {
   };
   newForYou: (VideoCard & { reason: string })[];
   library: Record<string, (VideoCard & { progressLabel: string })[]>;
+  /** Every skill level with the member's progress and LOCKED / AVAILABLE / COMPLETED status. */
+  levelProgress: LevelProgressItem[];
 };
 
 export async function getDashboardData(viewer: Viewer): Promise<DashboardData> {
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  const [progressRows, completions, moods, categories, masters, levels, follows, savedRows] =
+  const [progressRows, completions, moods, categories, masters, levels, follows, savedRows, curriculum] =
     await Promise.all([
       prisma.progress.findMany({
         where: { userId: viewer.id },
@@ -319,7 +505,16 @@ export async function getDashboardData(viewer: Viewer): Promise<DashboardData> {
         where: { userId: viewer.id },
         include: { video: { include: videoInclude } },
       }),
+      getCurriculum(),
     ]);
+
+  // Reuses the completions already loaded above, so progression adds only
+  // the curriculum read to this page.
+  const progression = buildProgressionContext(
+    curriculum,
+    viewer,
+    completions.map((c) => c.lessonId),
+  );
 
   // --- stats ---------------------------------------------------------------
   const minutesThisMonth = Math.round(
@@ -352,7 +547,11 @@ export async function getDashboardData(viewer: Viewer): Promise<DashboardData> {
     .sort((a, b) => b.minutes - a.minutes);
 
   // --- today's suggested session ------------------------------------------
-  const suggested = await getSuggestedSession(viewer, progressRows.map((p) => p.videoId));
+  const suggested = await getSuggestedSession(
+    viewer,
+    progressRows.map((p) => p.videoId),
+    progression,
+  );
 
   // --- follows -------------------------------------------------------------
   const followedCategoryIds = new Set(follows.filter((f) => f.categoryId).map((f) => f.categoryId!));
@@ -385,7 +584,7 @@ export async function getDashboardData(viewer: Viewer): Promise<DashboardData> {
     }
     if (video.levelId && followedLevelIds.has(video.levelId)) reasons.push(video.level!.name);
     return {
-      ...toCard(video, viewer, progressByVideo.get(video.id) ?? 0),
+      ...toCard(video, progression, progressByVideo.get(video.id) ?? 0),
       reason: `Matches ${reasons.slice(0, 2).join(" · ")}`,
     };
   });
@@ -393,7 +592,7 @@ export async function getDashboardData(viewer: Viewer): Promise<DashboardData> {
   // --- my library ----------------------------------------------------------
   const library: DashboardData["library"] = { subscribed: [], liked: [], favorite: [] };
   const withProgressLabel = (video: (typeof savedRows)[number]["video"]) => {
-    const card = toCard(video, viewer, progressByVideo.get(video.id) ?? 0);
+    const card = toCard(video, progression, progressByVideo.get(video.id) ?? 0);
     return { ...card, progressLabel: card.percent >= 100 ? "Completed" : `${card.percent}% watched` };
   };
   for (const row of savedRows) {
@@ -434,6 +633,7 @@ export async function getDashboardData(viewer: Viewer): Promise<DashboardData> {
     },
     newForYou,
     library,
+    levelProgress: progression.levels,
   };
 }
 
@@ -460,6 +660,7 @@ function buildWeeklyMinutes(
 async function getSuggestedSession(
   viewer: Viewer,
   startedVideoIds: string[],
+  progression: ProgressionContext,
 ): Promise<VideoCard | null> {
   const stance = viewer.track ? trackStance(viewer.track) : undefined;
 
@@ -479,7 +680,7 @@ async function getSuggestedSession(
       orderBy: { createdAt: "asc" },
     }));
 
-  return video ? toCard(video, viewer) : null;
+  return video ? toCard(video, progression) : null;
 }
 
 function trackStance(track: Track): Stance[] {
@@ -501,18 +702,23 @@ export type NotificationItem = {
   read: boolean;
   accessLabel: string;
   locked: boolean;
+  lockReasons: AccessRuleType[];
+  missingLevelNames: string[];
 };
 
 export async function getNotifications(viewer: Viewer): Promise<{
   items: NotificationItem[];
   unread: number;
 }> {
-  const rows = await prisma.notification.findMany({
-    where: { userId: viewer.id },
-    include: { video: true },
-    orderBy: { createdAt: "desc" },
-    take: 30,
-  });
+  const [rows, progression] = await Promise.all([
+    prisma.notification.findMany({
+      where: { userId: viewer.id },
+      include: { video: true },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    }),
+    getProgressionContext(viewer),
+  ]);
 
   return {
     items: rows.map((n) => ({
@@ -523,9 +729,25 @@ export async function getNotifications(viewer: Viewer): Promise<{
       createdAt: n.createdAt.toISOString(),
       read: n.read,
       accessLabel: ACCESS_LABEL[n.video.access as AccessLevel],
-      locked: !canView({ access: n.video.access as AccessLevel }, viewer),
+      // Same decision as the video page, so the bell never shows a video as
+      // unlocked that the page will then refuse to play.
+      ...notificationLock(progression, n.video),
     })),
     unread: rows.filter((n) => !n.read).length,
+  };
+}
+
+function notificationLock(
+  progression: ProgressionContext,
+  video: { access: string; levelId: string | null },
+): Pick<NotificationItem, "locked" | "lockReasons" | "missingLevelNames"> {
+  const decision = progression.decide(video);
+  return {
+    locked: !decision.allowed,
+    lockReasons: decision.failedRules,
+    missingLevelNames: decision.failedRules.includes("PREREQUISITE")
+      ? progression.missingFor(video.levelId).map((level) => level.levelName)
+      : [],
   };
 }
 

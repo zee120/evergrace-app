@@ -35,8 +35,10 @@ const QUICK_SAVE_META: Record<SavedKind, { icon: string; activeIcon: string; lab
 /**
  * A single video card. The intensity / stance / focus / duration / access
  * metadata is rendered for locked and unlocked videos alike — the "no
- * surprises" rule in spec §6.7. Pressing a locked card opens the upgrade modal
- * instead of navigating.
+ * surprises" rule in spec §6.7. Pressing a card locked only by membership opens
+ * the upgrade modal instead of navigating. A card locked by skill prerequisites
+ * opens the video page, which explains what to finish first — an upgrade would
+ * not unlock it. Lock reasons come from the server (ProgressionService).
  */
 export function VideoCard({
   video,
@@ -49,8 +51,11 @@ export function VideoCard({
   const router = useRouter();
   const planModal = usePlanModal();
 
+  const prerequisiteLock = video.lockReasons.includes("PREREQUISITE");
+  const membershipLock = video.lockReasons.includes("MEMBERSHIP");
+
   function activate() {
-    if (video.locked) {
+    if (video.locked && !prerequisiteLock) {
       planModal.open({
         title: video.title,
         access: video.access,
@@ -144,7 +149,12 @@ export function VideoCard({
           </div>
         ) : null}
 
-        {video.locked ? (
+        {prerequisiteLock ? (
+          <span className="font-bold text-[0.95em] text-[var(--notice-fg)]">
+            🔒 Complete {video.missingLevelNames[0] ?? "the earlier levels"} first
+          </span>
+        ) : null}
+        {membershipLock ? (
           <span className="font-bold text-[0.95em] text-warn">🔒 Upgrade to watch</span>
         ) : null}
 

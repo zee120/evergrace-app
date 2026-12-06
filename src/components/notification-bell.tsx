@@ -41,7 +41,9 @@ export function NotificationBell() {
   const unread = data?.unread ?? 0;
 
   function openNotification(item: NotificationItem) {
-    if (item.locked) {
+    // Only a membership-only lock is solved by a plan; a prerequisite lock is
+    // explained on the video page itself.
+    if (item.locked && !item.lockReasons.includes("PREREQUISITE")) {
       planModal.open({
         title: item.title,
         access: accessFromLabel(item.accessLabel),
@@ -116,8 +118,13 @@ export function NotificationBell() {
                     <span className="mt-0.5 block text-[0.95em] text-muted">
                       {item.reason} · {relativeTime(new Date(item.createdAt))}
                     </span>
-                    {item.locked ? (
-                      <span className="mt-1 inline-block font-bold text-[0.9em] text-warn">
+                    {item.lockReasons.includes("PREREQUISITE") ? (
+                      <span className="mt-1 block font-bold text-[0.9em] text-[var(--notice-fg)]">
+                        🔒 Complete {item.missingLevelNames[0] ?? "the earlier levels"} first
+                      </span>
+                    ) : null}
+                    {item.lockReasons.includes("MEMBERSHIP") ? (
+                      <span className="mt-1 block font-bold text-[0.9em] text-warn">
                         🔒 Upgrade to watch
                       </span>
                     ) : null}
