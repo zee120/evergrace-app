@@ -7,6 +7,8 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
+import { seedDemoAccounts } from "./demo-accounts";
+
 const prisma = new PrismaClient();
 
 const MIN = 60;
@@ -193,6 +195,45 @@ const syllabus = [
     ],
   },
 ];
+
+/**
+ * PLACEHOLDER progression curriculum (COMP 370 Final Project), pending
+ * Jujutsu Society approval (DOMAIN_CHECKLISTS §5 items 4, 8, 11, 21).
+ *
+ * Every level except the last needs at least one lesson, otherwise later
+ * levels can never unlock (an empty level is never complete — BR-04). These
+ * syllabi give Level 1 and Level 2 required lessons. When the real curriculum
+ * arrives it replaces these rows through the admin syllabus builder. That is a
+ * data change, not a code change.
+ */
+const progressionSyllabi: Record<string, typeof syllabus> = {
+  "Standing Tall: Wall-Supported Stances": [
+    {
+      title: "Week 1 · Finding Your Support",
+      lessons: [
+        { title: "Choosing a safe wall or chair", minutes: 5 },
+        { title: "Rising from the chair with support", minutes: 6 },
+      ],
+    },
+    {
+      title: "Week 2 · Three Supported Stances",
+      lessons: [
+        { title: "Horse stance at the wall", minutes: 7 },
+        { title: "Bow stance with chair support", minutes: 7 },
+      ],
+    },
+  ],
+  "Tai Chi Weight Shifts": [
+    {
+      title: "Week 1 · Shifting Your Weight",
+      lessons: [
+        { title: "Side-to-side weight transfer", minutes: 6 },
+        { title: "Forward and back weight transfer", minutes: 6 },
+        { title: "Single-step practice", minutes: 8 },
+      ],
+    },
+  ],
+};
 
 const transcript = [
   { at: 12, text: "Sit tall, feet flat on the floor, and breathe in slowly through your nose." },
@@ -452,6 +493,31 @@ async function main() {
     });
   }
 
+  // -- placeholder progression syllabi (Level 1, Level 2) -------------------
+  // Created only when the video has no chapters yet. Unlike the flagship
+  // syllabus above, these are never deleted and recreated, so re-seeding
+  // cannot wipe members' completions of Level 1 or 2 lessons.
+  for (const [title, chapters] of Object.entries(progressionSyllabi)) {
+    const videoId = videoBySlug.get(slugify(title))!;
+    if ((await prisma.chapter.count({ where: { videoId } })) > 0) continue;
+    for (const [ci, chapter] of chapters.entries()) {
+      await prisma.chapter.create({
+        data: {
+          videoId,
+          title: chapter.title,
+          order: ci,
+          lessons: {
+            create: chapter.lessons.map((lesson, li) => ({
+              title: lesson.title,
+              duration: lesson.minutes * MIN,
+              order: li,
+            })),
+          },
+        },
+      });
+    }
+  }
+
   await prisma.transcriptLine.deleteMany({ where: { videoId: flagshipId } });
   await prisma.transcriptLine.createMany({
     data: transcript.map((line) => ({
@@ -625,6 +691,10 @@ async function main() {
     }
   }
 
+  // -- progression demo accounts (fictional) --------------------------------
+  // Runs after the syllabi exist. Resets only these two accounts' completions.
+  const demoSummary = await seedDemoAccounts(prisma);
+
   // -- marketing content ---------------------------------------------------
   for (const [i, member] of team.entries()) {
     const existing = await prisma.teamMember.findFirst({ where: { name: member.name } });
@@ -652,7 +722,9 @@ async function main() {
   console.log(`Done.
   Admin login:  ${adminEmail} / ${adminPassword}
   Demo member:  margaret-ellison@example.com  (sign in from /login — the magic
-                link is printed to this console in local mode)`);
+                link is printed to this console in local mode)
+  Progression demo accounts:
+    ${demoSummary.join("\n    ")}`);
 }
 
 main()

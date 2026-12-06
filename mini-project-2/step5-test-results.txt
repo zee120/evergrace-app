@@ -1,0 +1,25 @@
+Factory created:
+- MembershipAccessRule
+- PrerequisiteAccessRule
+Foundation progress: 50%
+Before completing prerequisites: false
+Foundation progress: 100%
+After completing prerequisites: true
+Basic member with completed prerequisites: false
+
+Membership product | Expected: true | Actual: true | Match: true
+Prerequisite product | Expected: true | Actual: true | Match: true
+Both default products | Expected: true | Actual: true | Match: true
+Both conditions pass | Expected: true | Actual: true | Match: true
+Prerequisite fails | Expected: false | Actual: false | Match: true
+Membership fails | Expected: false | Actual: false | Match: true
+Both conditions fail | Expected: false | Actual: false | Match: true
+Cannot skip preceding level | Expected: false | Actual: false | Match: true
+First level accessible | Expected: true | Actual: true | Match: true
+Unassigned free video | Expected: true | Actual: true | Match: true
+Unknown level denied | Expected: false | Actual: false | Match: true
+Empty level not completed | Expected: false | Actual: false | Match: true
+Progress counts | Expected: true | Actual: true | Match: true
+Unlock after completion | Expected: true | Actual: true | Match: true
+Incomplete configuration rejected | Expected: true | Actual: true | Match: true
+All 15 tests passed.

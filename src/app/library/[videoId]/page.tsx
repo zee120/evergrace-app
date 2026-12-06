@@ -9,8 +9,8 @@ import { ReadAloudHeading } from "@/components/preferences-provider";
 import { SavedVideoControls } from "@/components/saved-video-controls";
 import { AccessBadge } from "@/components/ui/badge";
 import { getViewer } from "@/lib/auth";
-import { INTENSITY_LABEL, STANCE_LABEL } from "@/lib/domain";
-import { getVideoDetail } from "@/lib/queries";
+import { INTENSITY_LABEL, PLAN_LABEL, requiredPlanFor, STANCE_LABEL } from "@/lib/domain";
+import { getVideoDetail, type VideoDetail } from "@/lib/queries";
 
 type Params = { params: Promise<{ videoId: string }> };
 
@@ -47,6 +47,9 @@ export default async function VideoPage({ params }: Params) {
               slug={video.slug}
               access={video.access}
               signedIn={signedIn}
+              levelName={video.levelName}
+              lockReasons={video.lockReasons}
+              missingPrerequisites={video.missingPrerequisites}
             />
           ) : (
             <PlayerStage video={video} signedIn={signedIn} />
@@ -91,11 +94,27 @@ export default async function VideoPage({ params }: Params) {
             lessonsDone={video.lessonsDone}
             lessonsTotal={video.lessonsTotal}
             signedIn={signedIn}
+            locked={video.locked}
+            lockNote={syllabusLockNote(video)}
           />
         ) : null}
       </div>
     </main>
   );
+}
+
+/** Why the roadmap can't be ticked, phrased from the server's lock reasons. */
+function syllabusLockNote(video: VideoDetail): string | undefined {
+  if (!video.locked) return undefined;
+  const needs: string[] = [];
+  if (video.lockReasons.includes("PREREQUISITE")) {
+    const names = video.missingPrerequisites.map((level) => level.levelName);
+    needs.push(names.length > 0 ? `finish ${names.join(" and ")}` : "finish the earlier levels");
+  }
+  if (video.lockReasons.includes("MEMBERSHIP")) {
+    needs.push(`have the ${PLAN_LABEL[requiredPlanFor(video.access)]} plan`);
+  }
+  return `You can read this roadmap now. Lessons can be ticked off once you ${needs.join(" and ")}.`;
 }
 
 function Detail({ term, value }: { term: string; value: string }) {

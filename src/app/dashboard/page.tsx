@@ -6,6 +6,7 @@ import { FocusDonut } from "@/components/charts/focus-donut";
 import { PracticeMinutesChart } from "@/components/charts/practice-minutes-chart";
 import { FollowChips } from "@/components/follow-chips";
 import { PlayIcon } from "@/components/icons";
+import { LevelProgressSection } from "@/components/level-progress";
 import { ManagePlanButton } from "@/components/manage-plan-button";
 import { MoodSlider } from "@/components/mood-slider";
 import { MyLibraryTabs } from "@/components/my-library-tabs";
@@ -55,6 +56,8 @@ export default async function DashboardPage() {
         <StatCard label="Sessions done" value={data.stats.sessions} unit="total" />
         <StatCard label="Lessons complete" value={data.stats.lessonsComplete} unit="lessons" />
       </div>
+
+      <LevelProgressSection levels={data.levelProgress} />
 
       {/* Charts */}
       <div className="mb-6 grid gap-6 lg:grid-cols-[1.55fr_1fr]">
